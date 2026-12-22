@@ -1,0 +1,102 @@
+name: Formula
+
+# Points the nightly formula at the newest Clast Browser nightly and checks
+# that it installs. clast-dev/browser publishes a nightly at 03:17 UTC when
+# main has a newer green commit; this looks every two hours, so it needs no
+# token for that repository.
+on:
+  schedule:
+    - cron: '41 */2 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: formula-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Runs the upstream installer and the nightly it installs, so it gets no
+  # write access. The publish job only copies the checked formula.
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      HOMEBREW_NO_ANALYTICS: 1
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Point at the newest nightly
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          curl -q --proto '=https' --fail --silent --show-error --location \
+            --output "$RUNNER_TEMP/install.sh" \
+            https://raw.githubusercontent.com/clast-dev/browser/main/scripts/install.sh
+          new=$RUNNER_TEMP/formula.rb
+          old=Formula/clast-browser-nightly.rb
+          bash "$RUNNER_TEMP/install.sh" nightly --brew-formula > "$new"
+          field() { sed -n "s/^  $1 \"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "$2"; }
+          if [ "$(field url "$new")" != "$(field url "$old")" ]; then
+            # The version is the nightly's date, so a second nightly on the
+            # same day needs a higher revision for `brew upgrade` to take it.
+            if [ "$(field version "$new")" = "$(field version "$old")" ]; then
+              revision=$(($(field revision "$old" | grep . || echo 0) + 1))
+              sed -i "/^  license /a\\  revision $revision" "$new"
+            fi
+            mv "$new" "$old"
+          fi
+          git diff
+
+      - name: Audit, install and test
+        run: |
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          brew update --quiet
+          brew tap-new --no-git clast-dev/tap
+          tap=$(brew --repository clast-dev/tap)
+          rm -rf "$tap/Formula" "$tap/Aliases"
+          cp -R Formula Aliases "$tap/"
+          brew trust --tap clast-dev/tap
+          brew audit --strict --online clast-dev/tap/clast-browser-nightly
+          brew install clast-dev/tap/clast-browser@nightly
+          brew test clast-dev/tap/clast-browser@nightly
+          clast-browser --version
+
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        with:
+          name: formula
+          path: Formula/clast-browser-nightly.rb
+          retention-days: 1
+
+  publish:
+    needs: check
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: formula
+          path: ${{ runner.temp }}/formula
+
+      - name: Publish the update
+        run: |
+          cp "$RUNNER_TEMP/formula/clast-browser-nightly.rb" Formula/
+          git diff --quiet && exit
+          version=$(sed -n 's/^  url ".*\/download\/v\([^/]*\)\/.*"$/\1/p' Formula/clast-browser-nightly.rb)
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit --quiet --all --message "clast-browser-nightly $version"
+          git push origin HEAD:main
