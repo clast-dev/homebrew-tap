@@ -1,9 +1,9 @@
 class ClastBrowserNightly < Formula
   desc "Browser service, CLI and MCP server for coding agents"
   homepage "https://github.com/clast-dev/browser"
-  url "https://github.com/clast-dev/browser/releases/download/v0.1.0-nightly.20261224.411604f/clast-browser-0.1.0-nightly.20261224.411604f-linux-x86_64.tar.gz"
-  version "0.1.0-nightly.20261224"
-  sha256 "0882c7a1b53c99617f0275145c7afaa3e48d5351ce9307a84907151126bee23f"
+  url "https://github.com/clast-dev/browser/releases/download/v0.1.0-nightly.20261225.852482e/clast-browser-0.1.0-nightly.20261225.852482e-linux-x86_64.tar.gz"
+  version "0.1.0-nightly.20261225"
+  sha256 "1b856374c397910d5722c775b396a1198be9ca79754ec02362ac6a4017aaccf5"
   license "Apache-2.0"
 
   depends_on arch: :x86_64
